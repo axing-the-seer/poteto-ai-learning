@@ -11,26 +11,135 @@ const clock=(v:number)=>Math.floor(v/60)+":"+String(v%60).padStart(2,"0");
   <a data-original href={s.url}>在 YouTube 打开 ↗</a>
 </section>
 <script>
-for(const host of document.querySelectorAll<HTMLElement>('[data-video]')){
- const stage=host.querySelector('.vid')!;
- const status=host.querySelector('[data-video-status]')!;
- const external=host.querySelector<HTMLAnchorElement>('[data-original]')!;
- let frame:HTMLIFrameElement|null=null, timer:number|undefined, generation=0;
- for(const button of host.querySelectorAll<HTMLButtonElement>('[data-start]')) button.addEventListener('click',()=>{
-  const time=Number(button.dataset.start),vid=host.dataset.video;
-  if(!vid||!Number.isInteger(time)||time<0)return;
-  const token=++generation;
-  if(timer)window.clearTimeout(timer);
-  frame=document.createElement('iframe');
-  frame.src='https://www.youtube-nocookie.com/embed/'+vid+'?start='+time+'&autoplay=1&playsinline=1';
-  frame.title='YouTube 原视频 · '+time+' 秒';
-  frame.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';
-  frame.referrerPolicy='strict-origin-when-cross-origin';
-  frame.allowFullscreen=true;
+type Player = {
+ getCurrentTime(): number;
+ getPlayerState(): number;
+ destroy(): void;
+};
+type Event = { data?: number; target: Player };
+type API = {
+ Player: new (frame: HTMLIFrameElement, options: {
+  events: Record<string, (event: Event) => void>
+ }) => Player;
+};
+const w = window as Window & { YT?: API; onYouTubeIframeAPIReady?: () => void };
+let loading: Promise<API> | undefined;
+function getApi() {
+ if (w.YT?.Player) return Promise.resolve(w.YT);
+ return loading ??= new Promise<API>((resolve, reject) => {
+  const tag = document.createElement('script');
+  let settled = false;
+  const previous = w.onYouTubeIframeAPIReady;
+  const finish = (value?: API) => {
+   if (settled) return;
+   settled = true;
+   window.clearTimeout(deadline);
+   if (w.onYouTubeIframeAPIReady === ready) w.onYouTubeIframeAPIReady = previous;
+   if (value) resolve(value);
+   else { tag.remove(); reject(new Error('YouTube API unavailable')); }
+  };
+  const ready = () => { try { previous?.(); } finally { finish(w.YT?.Player ? w.YT : undefined); } };
+  const deadline = window.setTimeout(() => finish(), 9000);
+  w.onYouTubeIframeAPIReady = ready;
+  tag.src = 'https://www.youtube.com/iframe_api';
+  tag.async = true;
+  tag.onerror = () => finish();
+  document.head.append(tag);
+ }).catch(error => { loading = undefined; throw error; });
+}
+
+for (const host of document.querySelectorAll<HTMLElement>('[data-video]')) {
+ const stage = host.querySelector('.vid')!;
+ const status = host.querySelector('[data-video-status]')!;
+ const external = host.querySelector<HTMLAnchorElement>('[data-original]')!;
+ let generation = 0, close = () => {};
+ for (const button of host.querySelectorAll<HTMLButtonElement>('[data-start]')) button.addEventListener('click', () => {
+  const time = Number(button.dataset.start), vid = host.dataset.video;
+  if (!vid || !/^[\w-]{11}$/.test(vid) || !Number.isInteger(time) || time < 0) return;
+  const token = ++generation;
+  close();
+  const isCurrent = () => token === generation;
+  const cue = Math.floor(time / 60) + ':' + String(time % 60).padStart(2, '0');
+  const frame = document.createElement('iframe');
+  const params = new URLSearchParams({ start: String(time), autoplay: '1', playsinline: '1', enablejsapi: '1', origin: location.origin });
+  frame.src = 'https://www.youtube-nocookie.com/embed/' + vid + '?' + params.toString();
+  frame.title = 'YouTube 原视频 · ' + cue;
+  frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+  frame.referrerPolicy = 'strict-origin-when-cross-origin';
+  frame.allowFullscreen = true;
   stage.replaceChildren(frame);
-  external.href='https://www.youtube.com/watch?v='+vid+'&t='+time+'s';
-  status.textContent='已定位 '+Math.floor(time/60)+':'+String(time%60).padStart(2,'0')+'。若无法播放，请使用同时间点的原视频链接。';
-  timer=window.setTimeout(()=>{if(generation===token)status.textContent='这里无法确认播放状态；若播放器显示错误或空白，请打开下方同时间点的原视频。';},10000);
+  external.href = 'https://www.youtube.com/watch?v=' + vid + '&t=' + time + 's';
+  let player: Player | undefined, timer: number | undefined, sample: number | undefined, previousTime: number | undefined;
+  let observed = false, rejected = false;
+  const stopSample = () => { window.clearInterval(sample); sample = undefined; previousTime = undefined; };
+  const say = (message: string) => { if (isCurrent()) status.textContent = message; };
+  const clearDeadline = () => { window.clearTimeout(timer); timer = undefined; };
+  const pending = () => {
+   clearDeadline();
+   timer = window.setTimeout(() => { stopSample(); say('未检测到播放进度。可点播放器内的播放键，或从下方打开同一时间点的原视频。'); }, 12000);
+  };
+  const inspect = (current: Player) => {
+   stopSample();
+   sample = window.setInterval(() => {
+    if (!isCurrent() || rejected) { stopSample(); return; }
+    try {
+     if (current.getPlayerState() !== 1) return;
+     const now = current.getCurrentTime();
+     if (!Number.isFinite(now)) return;
+     if (previousTime !== undefined && now > previousTime + 0.15) {
+      const closeToCue = Math.abs(now - time) < 15;
+      observed = true;
+      clearDeadline();
+      stopSample();
+      say(closeToCue ? '正在播放 · ' + cue + ' 附近' : '正在播放；可用下方链接核对所选片段。');
+     } else previousTime = now;
+    } catch { /* Player may not have initialized yet; the deadline still applies. */ }
+   }, 500);
+  };
+  close = () => {
+   clearDeadline();
+   stopSample();
+   try { player?.destroy(); } catch { /* Replacing the frame also removes an expired player. */ }
+  };
+  say('正在加载 ' + cue + ' 的片段。');
+  pending();
+  void getApi().then(api => {
+   if (!isCurrent() || !frame.isConnected) return;
+   player = new api.Player(frame, {
+    events: {
+     onReady: ({target}) => {
+      if (!isCurrent() || rejected) return;
+      if (target.getPlayerState() === 1) inspect(target);
+      else say('已加载播放器 · ' + cue + '，如果没有自动播放，请点播放键。');
+     },
+     onStateChange: ({target, data}) => {
+      if (!isCurrent() || rejected) return;
+      if (data === 1) { pending(); inspect(target); }
+      else if (data === 2 || data === 0) {
+       clearDeadline(); stopSample();
+       if (observed) say(data === 2 ? '已暂停。' : '已播放完毕。');
+       else say('点播放器内的播放键，或从下方打开原视频。');
+      } else if (data === 3) { stopSample(); pending(); }
+     },
+     onAutoplayBlocked: () => {
+      if (!isCurrent() || rejected) return;
+      clearDeadline(); stopSample();
+      say('浏览器阻止自动播放，请点播放器内的播放键。');
+     },
+     onError: ({data}) => {
+      if (!isCurrent()) return;
+      rejected = true;
+      clearDeadline(); stopSample();
+      const denial = data === 100 || data === 101 || data === 150 || data === 153;
+      say(denial ? 'YouTube 未能在本页播放此视频，请打开下方同一时间点的原视频。' : '嵌入播放器出错，请打开下方同一时间点的原视频。');
+     }
+    }
+   });
+  }).catch(() => {
+   if (!isCurrent() || observed || rejected) return;
+   clearDeadline();
+   say('未能读取播放状态，仍可直接使用播放器，或打开下方原视频。');
+  });
  });
 }
 </script>
