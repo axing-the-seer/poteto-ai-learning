@@ -1,0 +1,117 @@
+name: Catalog check and Pages deploy
+on:
+  workflow_dispatch:
+    inputs:
+      force_deploy:
+        description: Re-deploy even when the catalog is unchanged
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: ['src/**','scripts/**','astro.config.mjs','package*.json','.github/workflows/daily.yml']
+  schedule:
+    - cron: '0 8 * * *'
+      timezone: Asia/Shanghai
+concurrency:
+  group: poteto-pages
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    outputs:
+      deploy: ${{ steps.decide.outputs.deploy }}
+      hash: ${{ steps.decide.outputs.hash }}
+    env:
+      ASTRO_TELEMETRY_DISABLED: '1'
+      SITE_ORIGIN: https://axing-the-seer.github.io
+      SITE_BASE: /poteto-ai-learning
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Gather public sources
+        if: github.event_name != 'push'
+        run: node scripts/update.mjs --apply
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'push' && always()
+        with:
+          name: scan-result
+          path: .cache/scan.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Decide whether to deploy
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          FORCE: ${{ inputs.force_deploy }}
+        run: |
+          hash=$(find src scripts -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+          live=$(curl -fsS --max-time 15 "$SITE_ORIGIN$SITE_BASE/catalog-version.json?source=ci" 2>/dev/null | jq -r '.contentVersion // empty' || true)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" = push ] || [ "$FORCE" = true ] || [ "$hash" != "$live" ]; then
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'deploy=false' >> "$GITHUB_OUTPUT"
+            echo '内容版本未改变，本轮不部署。' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify types, content and update tests
+        if: steps.decide.outputs.deploy == 'true'
+        run: npm run check && npm test
+      - name: Build and check production bundle
+        if: steps.decide.outputs.deploy == 'true'
+        env:
+          PUBLIC_CONTENT_VERSION: ${{ steps.decide.outputs.hash }}
+        run: |
+          export PUBLIC_PUBLISHED_AT="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          export PUBLIC_CHECKED_AT="$(jq -r '.checkedAt // empty' .cache/scan.json 2>/dev/null || true)"
+          npm run build
+      - name: Persist reviewed metadata
+        if: steps.decide.outputs.deploy == 'true' && github.event_name != 'push'
+        run: |
+          git add src/data/sources.json src/data/release.json
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.email="41898282+github-actions[bot]@users.noreply.github.com" -c user.name="github-actions[bot]" commit -m "Update verified source index"
+          git push origin HEAD:main
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.decide.outputs.deploy == 'true'
+        with:
+          path: dist
+  deploy:
+    needs: verify
+    if: needs.verify.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Deploy verified artifact
+        uses: actions/deploy-pages@v4
+        id: deploy
+      - name: Verify public version and key pages
+        env:
+          SITE_URL: ${{ steps.deploy.outputs.page_url }}
+          EXPECTED: ${{ needs.verify.outputs.hash }}
+        run: |
+          u="${SITE_URL%/}"
+          for attempt in 1 2 3 4; do
+            got=$(curl -fsS --max-time 15 "$u/catalog-version.json?verify=$EXPECTED" | jq -r '.contentVersion' || true)
+            if [ "$got" = "$EXPECTED" ]; then break; fi
+            sleep 12
+          done
+          test "$got" = "$EXPECTED"
+          curl -fsS --max-time 15 "$u/" | grep -Fq '学习路线'
+          curl -fsS --max-time 15 "$u/library/" | grep -Fq '观点时间线与资料库'
+          echo "已验证线上版本：$EXPECTED" >> "$GITHUB_STEP_SUMMARY"

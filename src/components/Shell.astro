@@ -1,0 +1,29 @@
+---
+import "../styles/main.css";
+const {title="土豆姐 · AI 工程课"}=Astro.props;
+const root=import.meta.env.BASE_URL.replace(/\/?$/, "/");
+---
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="description" content="基于 Lauren Tan 公开演讲、访谈与开源资料的非官方中文 AI 工程课程。" />
+<title>{title}</title>
+<script is:inline>
+try{const mode=localStorage.getItem('poteto-theme');if(mode)document.documentElement.dataset.theme=mode;}catch{}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">跳到内容</a>
+<header class="mast"><nav class="wrap top" aria-label="主导航"><a href={root} class="brand"><span>▣</span> POTETO <em>工程手册</em></a><div class="navs"><a href={root+"#courses"}>课程</a><a href={root+"library/"}>资料库</a><button id="theme" type="button" aria-label="切换深浅色">◐ <span>主题</span></button></div></nav></header>
+<main id="main" class="wrap"><slot /></main>
+<footer class="wrap footer"><b>POTETO / 工程手册</b><span>非官方中文学习项目 · 原资料保留各自权利</span></footer>
+<script>
+document.querySelector('#theme')?.addEventListener('click',()=>{
+ const el=document.documentElement;
+ const dark=el.getAttribute('data-theme')==='dark'||!el.dataset.theme&&matchMedia('(prefers-color-scheme: dark)').matches;
+ el.dataset.theme=dark?'light':'dark';
+ try{localStorage.setItem('poteto-theme',el.dataset.theme);}catch{}
+});
+</script>
+</body></html>

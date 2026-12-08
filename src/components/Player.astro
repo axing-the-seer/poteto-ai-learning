@@ -1,0 +1,36 @@
+---
+const {source:s}=Astro.props;
+const clock=(v:number)=>Math.floor(v/60)+":"+String(v%60).padStart(2,"0");
+---
+<section class="player" data-video={s.video} aria-label="视频与时间戳">
+  <div class="vid"><div class="vid-stage"><span class="eyebrow">ORIGINAL RECORDING</span><strong>{s.title}</strong><button class="play" type="button" data-start="0">▶ 加载原视频</button></div></div>
+  <div class="cues" aria-label="视频目录">
+  {s.cues.map(([seconds,label]:[number,string])=><button type="button" data-start={seconds}><b>{clock(seconds)}</b><span>{label}</span></button>)}
+  </div>
+  <p class="minor" data-video-status role="status">点击后连接 YouTube，当前未加载外部播放器。</p>
+  <a data-original href={s.url}>在 YouTube 打开 ↗</a>
+</section>
+<script>
+for(const host of document.querySelectorAll<HTMLElement>('[data-video]')){
+ const stage=host.querySelector('.vid')!;
+ const status=host.querySelector('[data-video-status]')!;
+ const external=host.querySelector<HTMLAnchorElement>('[data-original]')!;
+ let frame:HTMLIFrameElement|null=null, timer:number|undefined, generation=0;
+ for(const button of host.querySelectorAll<HTMLButtonElement>('[data-start]')) button.addEventListener('click',()=>{
+  const time=Number(button.dataset.start),vid=host.dataset.video;
+  if(!vid||!Number.isInteger(time)||time<0)return;
+  const token=++generation;
+  if(timer)window.clearTimeout(timer);
+  frame=document.createElement('iframe');
+  frame.src='https://www.youtube-nocookie.com/embed/'+vid+'?start='+time+'&autoplay=1&playsinline=1';
+  frame.title='YouTube 原视频 · '+time+' 秒';
+  frame.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';
+  frame.referrerPolicy='strict-origin-when-cross-origin';
+  frame.allowFullscreen=true;
+  stage.replaceChildren(frame);
+  external.href='https://www.youtube.com/watch?v='+vid+'&t='+time+'s';
+  status.textContent='已定位 '+Math.floor(time/60)+':'+String(time%60).padStart(2,'0')+'。若无法播放，请使用同时间点的原视频链接。';
+  timer=window.setTimeout(()=>{if(generation===token)status.textContent='这里无法确认播放状态；若播放器显示错误或空白，请打开下方同时间点的原视频。';},10000);
+ });
+}
+</script>

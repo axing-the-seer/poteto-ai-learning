@@ -1,0 +1,39 @@
+---
+import Shell from "../../components/Shell.astro";
+import Source from "../../components/Source.astro";
+import Player from "../../components/Player.astro";
+import lessons from "../../data/lessons.json";
+import sources from "../../data/sources.json";
+export const getStaticPaths=()=>lessons.map((lesson,i)=>({params:{id:lesson.id},props:{lesson,i}}));
+const {lesson:l,i}=Astro.props;
+const root=import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const s=sources.find(q=>q.id===l.source)!;
+const next=lessons[i+1];
+---
+<Shell title={l.name+" · POTETO 工程手册"}>
+<nav class="crumb" aria-label="当前位置"><a href={root+'#courses'}>课程</a> / 模块 0{i+1}</nav>
+<section class="lesson-title"><p class="eyebrow">模块 0{i+1} / {l.time}</p><h1>{l.name}</h1><p>{l.intro}</p></section>
+<div class="lesson-layout">
+<div class="lesson-main">
+<section class="panel"><div class="eyebrow">01 / WORKFLOW</div><h2>拆开看这条流程</h2>
+<div class="steps">{l.stages.map(([name,detail]:string[],n:number)=><details open={n===0}><summary><b>0{n+1}</b> {name}</summary><p>{detail}</p></details>)}</div></section>
+<section class="panel"><div class="eyebrow">02 / FIELD NOTES</div><h2>把方法用在手头工作</h2><p>{l.context}</p>{l.sections.map(([t,body]:string[])=><div class="reading"><h3>{t}</h3><p>{body}</p></div>)}</section>
+{l.skillLink && <p><a href={l.skillLink}>查看 pstack 原版复述 Skill ↗</a></p>}
+<section class="panel"><div class="eyebrow">03 / TRY IT</div><h2>同一个任务，两种写法</h2><div class="compare"><details><summary>常见写法</summary><p>{l.ordinary}</p></details><details open><summary>本站练习写法</summary><p>{l.practice}</p></details></div>
+<div class="copy-head"><h3>可复制练习模板</h3><button id="copy" type="button">复制</button></div><pre id="template">{l.template}</pre><p id="copy-status" role="status" class="minor"></p>
+<h3>三步自查 <span class="minor" id="progress">0 / 3</span></h3><div class="checklist">{l.checks.map((v:string)=><label><input type="checkbox" />{v}</label>)}</div>
+</section></div>
+<aside><div class="lesson-aside"><div class="eyebrow">PRIMARY SOURCE</div><h2>边看原资料边练</h2>{s.video && <Player source={s}/>}<Source source={s} /></div></aside>
+</div>
+<div class="next"><a href={root+"library/"}>原始资料库 ↗</a>{next&&<a href={root+"lesson/"+next.id+"/"}>下一课：{next.name} →</a>}</div>
+</Shell>
+<script>
+document.getElementById('copy')?.addEventListener('click',async()=>{
+ const text=document.getElementById('template')?.textContent?.trim()||'';
+ const status=document.getElementById('copy-status')!;
+ try{await navigator.clipboard.writeText(text);status.textContent='已复制';}
+ catch{const range=document.createRange();range.selectNodeContents(document.getElementById('template')!);const sel=window.getSelection();sel?.removeAllRanges();sel?.addRange(range);status.textContent='文字已选中，可手动复制。';}
+});
+const checks=[...document.querySelectorAll<HTMLInputElement>('.checklist input')];
+for(const c of checks)c.addEventListener('change',()=>{document.getElementById('progress')!.textContent=checks.filter(x=>x.checked).length+' / 3';});
+</script>

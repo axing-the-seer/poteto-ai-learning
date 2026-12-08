@@ -1,0 +1,10 @@
+---
+const {source:s,compact=false}=Astro.props;
+---
+<article class="source">
+  <div class="eyebrow">{s.type} / <time datetime={s.date}>{s.date}</time></div>
+  <h3>{s.zh}</h3><p>{s.title} · {s.author}</p>
+  {!compact && <p>{s.summary}</p>}
+  {s.quote && <blockquote lang="en">{s.quote}<small lang="zh-CN">{s.quoteBy}</small></blockquote>}
+  <p class="linkline"><a href={s.url}>打开原资料 ↗</a>{s.evidence!==s.url && <a href={s.evidence}>核对摘录或章节 ↗</a>}</p>
+</article>

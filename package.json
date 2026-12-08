@@ -1,0 +1,26 @@
+{
+  "name": "poteto-ai-learning",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test scripts/*.test.mjs",
+    "dev": "astro dev",
+    "build": "astro build && node scripts/check-links.mjs",
+    "check": "astro check && node scripts/verify-data.mjs",
+    "update": "node scripts/update.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@astrojs/check": "0.9.12",
+    "@tailwindcss/vite": "4.3.5",
+    "astro": "7.4.14",
+    "fast-xml-parser": "5.12.1",
+    "fuse.js": "7.5.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3"
+  }
+}

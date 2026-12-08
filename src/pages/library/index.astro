@@ -1,0 +1,60 @@
+---
+import Shell from "../../components/Shell.astro";
+import Source from "../../components/Source.astro";
+import sources from "../../data/sources.json";
+import candidates from "../../data/candidates.json";
+import lessons from "../../data/lessons.json";
+const list=sources.toSorted((a,b)=>b.date.localeCompare(a.date));
+---
+<Shell title="资料库 · POTETO 工程手册">
+<section class="lesson-title"><p class="eyebrow">INDEX / PRIMARY SOURCES</p><h1>观点时间线与资料库</h1><p>按时间回到原始现场。发布方的章节标题和 Lauren 原话分别标注。</p></section>
+<div class="filters" aria-label="筛选资料">
+<label>全文搜索<input id="query" type="search" placeholder="试试「验证」「pstack」「权限」" /></label>
+<label>主题<select id="topic"><option value="">所有主题</option>{lessons.map(l=><option value={l.id}>{l.name}</option>)}</select></label>
+<label>形式<select id="type"><option value="">所有形式</option>{[...new Set(list.map(s=>s.type))].map(t=><option>{t}</option>)}</select></label>
+<label>从<input id="since" type="date" /></label><label>至<input id="until" type="date" /></label>
+</div>
+<p role="status" class="minor" id="matches">{list.length} 条资料</p>
+<div class="library" id="library">{list.map(s=><div data-id={s.id} data-topic={s.module} data-type={s.type} data-date={s.date}><Source source={s}/></div>)}</div>
+<section class="section-head">
+<div class="eyebrow">X / 待核来源</div><h2>原帖线索</h2><p>这些是待验证线索，不进入课程引用和收录计数。若 X 不可访问，仍可打开原帖自行查看。</p>
+<div class="library">{candidates.map(c=><article class="source x-card" data-post={c.id}><h3>{c.title}</h3><p>{c.reason}</p><button class="x-load" type="button">尝试加载官方原帖</button><div aria-live="polite" data-x-status></div><div data-x-slot></div><a href={'https://x.com/poteto/status/'+c.id}>打开原帖 ↗</a></article>)}</div>
+</section>
+</Shell>
+<script>
+import Fuse from 'fuse.js';
+const cards=[...document.querySelectorAll<HTMLElement>('#library [data-id]')];
+const index=new Fuse(cards.map(c=>({id:c.dataset.id,text:c.innerText})),{keys:['text'],threshold:0.25});
+const fields=['query','topic','type','since','until'].map(id=>document.getElementById(id) as HTMLInputElement|HTMLSelectElement);
+function apply(){
+const [query,topic,type,since,until]=fields.map(x=>x.value.trim());
+const hits=new Set(index.search(query).map(x=>x.item.id));let count=0;
+for(const c of cards){const d=c.dataset;
+ c.hidden=!!((query&&!hits.has(d.id)&&!c.innerText.toLowerCase().includes(query.toLowerCase()))||(topic&&topic!==d.topic)||(type&&type!==d.type)||(since&&(d.date||'')<since)||(until&&(d.date||'')>until));if(!c.hidden)count++;}
+document.getElementById('matches')!.textContent=count?count+' 条资料':'没有匹配的资料，可以放宽筛选条件。';
+}
+fields.forEach(x=>{x.addEventListener('input',apply);x.addEventListener('change',apply);});
+type XWidget=Window & {twttr?:{widgets?:{createTweet:(id:string,node:HTMLElement, opts:Record<string,unknown>)=>Promise<unknown>}}};
+type Widgets=NonNullable<NonNullable<XWidget['twttr']>['widgets']>;
+let widget:Promise<Widgets>|undefined;
+function loadX(){
+ const win=window as XWidget;
+ if(win.twttr?.widgets)return Promise.resolve(win.twttr.widgets);
+ return widget??=new Promise<Widgets>((resolve,reject)=>{
+   const tag=document.createElement('script');
+   const wait=window.setTimeout(()=>{tag.remove();reject(new Error('X loading timeout'));},8000);
+   tag.src='https://platform.twitter.com/widgets.js';tag.async=true;tag.onerror=()=>{clearTimeout(wait);tag.remove();reject(new Error('X unavailable'));};
+   tag.onload=()=>{const check=()=>{if(win.twttr?.widgets){clearTimeout(wait);resolve(win.twttr.widgets);}else if(tag.isConnected)window.setTimeout(check,120);};check();};
+   document.head.append(tag);
+ }).catch(e=>{widget=undefined;throw e;});
+}
+for(const card of document.querySelectorAll<HTMLElement>('.x-card')){
+ const b=card.querySelector<HTMLButtonElement>('button')!,status=card.querySelector('[data-x-status]')!,slot=card.querySelector<HTMLElement>('[data-x-slot]')!;
+ b.onclick=async()=>{b.disabled=true;status.textContent='正在加载 X 官方组件…';
+ try{
+  const api=await loadX();const result=await Promise.race([api.createTweet(card.dataset.post!,slot,{dnt:true,theme:document.documentElement.dataset.theme||'light'}),new Promise(resolve=>setTimeout(()=>resolve(null),8000))]);
+  if(!result)throw new Error('No embed');status.textContent='官方原帖已渲染；视频是否可播取决于原帖。';}
+ catch{slot.replaceChildren();status.textContent='暂时无法嵌入，保留下方原帖链接。';b.disabled=false;}
+ };
+}
+</script>
